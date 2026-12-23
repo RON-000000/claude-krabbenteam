@@ -22,6 +22,8 @@ export const CHARACTERS: Character[] = [
   c('immer', 'Florian', 'der Retter', 'feuerwehr', 'schnauz', 'Wo brennt’s?', 'Brand gelöscht.'),
   c('immer', 'Majestät', 'die Chefin', 'krone', 'keins', 'Wir überlegen.', 'Wir sind zufrieden.'),
   c('immer', 'Engeli', 'der Optimist', 'schein', 'wangen', 'Das kommt gut!', 'Hab ich’s nicht gesagt?'),
+  c('immer', 'Labine', 'die Testerin', 'sterne', 'brille', 'Was passiert, wenn ich hier …', 'Experiment gelungen.'),
+  c('immer', 'Kompass', 'der Pfadfinder', 'strohhut', 'schal', 'Ich kenne eine Abkürzung.', 'Ziel gefunden.'),
   // Seasons
   c('winter', 'Flocke', 'die Frostige', 'pudelmuetze', 'schal', 'Brr, kalter Cache.', 'Eiskalt erledigt.'),
   c('winter', 'Pistenbully', 'der Skifahrer', 'ski', 'sonnenbrille', 'Schuss!', 'Einkehrschwung verdient.'),
@@ -86,6 +88,23 @@ export function chance(word: string): number {
 }
 const pick = <T>(list: readonly T[], word: string): T => list[Math.floor(chance(word) * list.length)] as T
 
+// Whose trade a task is. The first line that fits counts, so the special ones come before the general.
+const TRADES: [RegExp, string[]][] = [
+  [/\b(bug|fix|fehler|crash|debug|repar|kaputt|broken|hotfix)/i, ['florian', 'schrübli']],
+  [/(secur|sicherheit|secret|auth\b|passwort|password|schlüssel)/i, ['florian', 'labine']],
+  [/\b(test|prüf|pruef|check|verif|lint|review|kontroll|qa\b)/i, ['labine', 'prof. zange', 'majestät']],
+  [/\b(deploy|release|publish|veröffentlich|push|merge|commit|repo)/i, ['käpt’n kneif', 'kompass']],
+  [/\b(design|css|layout|style|farb|bild|icon|zeichn|grafik|mockup|ui\b|galerie)/i, ['pixeline', 'graf klack']],
+  [/\b(plan|architek|koordin|strateg|konzept|entscheid)/i, ['majestät', 'graf klack']],
+  [/\b(such|find|search|explor|recherch|research|lies|lese|read|analys|audit|investigat|untersuch)/i, ['sherlock', 'kompass', 'prof. zange']],
+  [/\b(readme|doku|docs?\b|text|schreib|write|übersetz|translat|artikel)/i, ['prof. zange', 'pixeline']],
+  [/\b(daten|data|sql|csv|migrat|tabelle|statist)/i, ['labine', 'prof. zange']],
+  [/\b(musik|audio|sound|ton\b|video)/i, ['beat']],
+  [/\b(schnell|speed|perf|optimi|tempo)/i, ['wirbel', 'abra']],
+  [/\b(bau|build|implement|refactor|umbau|erstell|create|add\b|code|install|einricht|setup)/i, ['schrübli', 'abra', 'bernadette']],
+]
+export const tradeOf = (task: string): string[] => TRADES.find(([rule]) => rule.test(task))?.[1] ?? []
+
 /** How much each tag counts now: a feast most, the everyday crew always a little. */
 export function weightsOf(m: Moment): [string, number][] {
   const w: [string, number][] = [['immer', 3], [m.season, 2]]
@@ -97,7 +116,10 @@ export function weightsOf(m: Moment): [string, number][] {
 }
 
 /** The character for an agent, one nobody on show already is while there are any. */
-export function castFor(id: string, m: Moment, taken: ReadonlySet<string>): Character {
+export function castFor(id: string, m: Moment, taken: ReadonlySet<string>, task = ''): Character {
+  // Dressed for the task three times in four; the rest of the time the day has its say.
+  const fits = CHARACTERS.filter(x => tradeOf(task).includes(x.id) && !taken.has(x.id))
+  if (fits.length && chance(id + 'trade') < 0.75) return pick(fits, id + 'who')
   const groups = weightsOf(m).map(([tag, weight]) => [CHARACTERS.filter(x => x.when === tag && !taken.has(x.id)), weight] as const).filter(([list]) => list.length)
   let at = chance(id + 'tag') * groups.reduce((sum, [, weight]) => sum + weight, 0)
   for (const [list, weight] of groups) {

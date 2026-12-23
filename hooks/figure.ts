@@ -2,6 +2,7 @@
 export const POSES = {
   denken: 'überlegt', lesen: 'liest', suchen: 'sucht', web: 'schaut ins Netz', schreiben: 'schreibt', bauen: 'baut um',
   laufen: 'führt aus', testen: 'testet', packen: 'packt ein', reden: 'gibt weiter', planen: 'plant', zaubern: 'nutzt ein Werkzeug',
+  bewachen: 'passt auf', wegschauen: 'schaut weg',
   warten: 'wartet', kaffee: 'macht Pause', schlafen: 'döst',
   ziel: 'fertig', pokal: 'fertig', konfetti: 'fertig', fehler: 'Fehler', aufgeben: 'abgebrochen',
 } as const
@@ -19,6 +20,15 @@ export const TONES = {
   kiesel: { label: 'Kiesel', base: '#9a9fa8', shade: '#767b85' }, rahm: { label: 'Rahm', base: '#dccbb0', shade: '#b7a487' },
 } as const
 export type ToneId = keyof typeof TONES
+export type Tone = ToneId | `#${string}`
+
+/** The two colors of a shell: a named tone's, or a color of one's own with a darker one under it. */
+export function shellOf(tone: Tone): { base: string; shade: string } {
+  if (Object.hasOwn(TONES, tone)) return TONES[tone as ToneId]
+  if (!/^#[0-9a-f]{6}$/i.test(tone)) return TONES.ton
+  const shade = [1, 3, 5].map(i => Math.round(parseInt(tone.slice(i, i + 2), 16) * 0.79).toString(16).padStart(2, '0')).join('')
+  return { base: tone.toLowerCase(), shade: `#${shade}` }
+}
 
 // Rows from top to brim; x counts from the shell's left edge, sink is how far a hat reaches down over the shell.
 type Hat = { label: string; x?: number; sink?: number; rows: string[] }
@@ -70,7 +80,7 @@ export type FaceId = keyof typeof FACES
 export const SKIES = { keiner: 'Ohne', schnee: 'Schnee', regen: 'Regen', sonne: 'Sonne', sterne: 'Sterne', blaetter: 'Blätter', blitz: 'Gewitter', blueten: 'Blüten', feuerwerk: 'Feuerwerk', nebel: 'Nebel' } as const
 export type SkyId = keyof typeof SKIES
 
-export type Outfit = { tone: ToneId; hat: HatId; face: FaceId; sky: SkyId }
+export type Outfit = { tone: Tone; hat: HatId; face: FaceId; sky: SkyId }
 
 const INK: Record<string, string> = {
   r: '#cf3f35', R: '#9c2b25', w: '#efe8da', p: '#6a58b5', y: '#f2c14e', o: '#cf8f2a', O: '#e5822f', k: '#3a3945', b: '#5a9fd0', c: '#62c4cf',
@@ -140,7 +150,7 @@ const LEGS = [4, 6, 9, 11]
 
 /** One figure as SVG. Motion is CSS alone and rests in a whole picture. */
 export function figure(pose: Pose, outfit: Outfit, motion = true): string {
-  const { base, shade } = TONES[outfit.tone]
+  const { base, shade } = shellOf(outfit.tone)
   const left = r(2, 7, 2, 2, base)
   const right = r(12, 7, 2, 2, base)
   const raised = r(11, 3.5, 2, 2, base)
@@ -166,6 +176,8 @@ export function figure(pose: Pose, outfit: Outfit, motion = true): string {
     case 'reden': face = eyes.open(0.5); mood = 'up'; front = art(['......r', '...rrrr', 'kkrrrrr', 'kkrrrrr', '...rrrr', '......r'], 13, 6) + `<g class="glow">${r(17.25, 5.5, 1.5, 0.5, '#f2c14e')}${r(17.5, 7.25, 2, 0.5, '#f2c14e')}${r(17.25, 9, 1.5, 0.5, '#f2c14e')}</g>`; break
     case 'planen': face = eyes.open(0.25, -0.5); front = `<g class="glow">${art(['.yyyy.', 'yyyyyy', 'yywyyy', 'yyyyyy', '.yyyy.', '..ss..', '..ss..'], 14.5, 1)}</g>`; break
     case 'zaubern': arms = left; mood = 'up'; front = `<g class="hit">${raised}${art(['....kw', '...kk.', '..kk..', '.kk...'], 12, 2)}</g><g class="tw1">${art(['..y..', '.yyy.', '..y..'], 15.5, 0)}</g><g class="tw0">${art(['.m.', 'mmm', '.m.'], 17, 3.5)}</g>`; break
+    case 'bewachen': face = eyes.open(0.25); front = art(['..ssss..', '.ss..ss.', '.ss..ss.', 'yyyyyyyy', 'yyykkyyy', 'yyykkyyy', 'yyyyyyyy', 'oooooooo'], 13.5, 7); break
+    case 'wegschauen': face = ''; arms = r(2, 7, 2, 1.5, base) + r(12, 7, 2, 1.5, base); front = `<g class="slow">${r(4, 5.75, 3.25, 2.25, shade)}${r(8.75, 5.75, 3.25, 2.25, shade)}${r(5.25, 5.75, 0.25, 1.5, base)}${r(6.25, 5.75, 0.25, 1.5, base)}${r(9.75, 5.75, 0.25, 1.5, base)}${r(10.75, 5.75, 0.25, 1.5, base)}</g>`; break
     case 'warten':
       face = eyes.open(0.5)
       arms = left

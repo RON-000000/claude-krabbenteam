@@ -1,10 +1,12 @@
 import type { AgentInfo } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { castFor, CHARACTERS, skyFor, toneFor, weightsOf } from '../hooks/characters'
+import { castFor, CHARACTERS, skyFor, toneFor, tradeOf, weightsOf } from '../hooks/characters'
+import { codeOf, crabOf } from '../hooks/code'
 import { LINGER_MS, nextCrew, poseOf, poseOfTool } from '../hooks/crew'
 import { easter, FEASTS, HOURS, feastOf, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from '../hooks/moment'
 
+import { figure, shellOf } from '../hooks/figure'
 import { APP_STEPS, BAR_TOOL, percentOf, planned, turnEnded } from '../hooks/plans'
 
 const at = (iso: string) => momentOf(Date.parse(iso + 'Z'))
@@ -168,4 +170,47 @@ test('a plan call draws a way, and its list opens', async ($, on) => {
     }
     await ui.unmount()
   }
+})
+
+test('a code brings back the very same crab', () => {
+  const crab = { pose: 'pokal', outfit: { tone: '#3aa0ff', hat: 'geweih', face: 'rotnase', sky: 'schnee' } } as const
+  const code = codeOf(crab)
+  expect(code).toBe('krabbe:pokal.geweih.rotnase.schnee.3aa0ff')
+  expect(crabOf(`  Schau: ${code.toUpperCase()} !`)).toEqual(crab)
+  expect(figure('pokal', crab.outfit).includes('#3aa0ff')).toBe(true)
+  expect(codeOf({ ...crab, outfit: { ...crab.outfit, tone: 'ton' } }).endsWith('.c07f5c')).toBe(true)
+  expect(shellOf('#zzzzzz')).toEqual(shellOf('ton'))
+  for (const bad of ['', 'krabbe:', 'krabbe:weg.geweih.keins.keiner.3aa0ff', 'krabbe:denken.constructor.keins.keiner.3aa0ff', 'krabbe:denken.elf.keins.keiner.3aa0f']) expect(crabOf(bad)).toBe(undefined)
+})
+
+test('tasks have their trade, and every trade its characters', () => {
+  expect(tradeOf('Fix login bug')).toContain('florian')
+  expect(tradeOf('Explore Code durchsuchen')).toContain('sherlock')
+  expect(tradeOf('general-purpose Tests schreiben')).toContain('labine')
+  expect(tradeOf('Hallo')).toEqual([])
+  for (const word of ['bug', 'auth', 'test', 'deploy', 'design', 'plan', 'suche', 'readme', 'daten', 'musik', 'tempo', 'baue']) {
+    const ids = tradeOf(word)
+    expect(ids.length > 0).toBe(true)
+    for (const id of ids) expect(CHARACTERS.some(c => c.id === id)).toBe(true)
+  }
+  let fits = 0
+  for (let i = 0; i < 200; i += 1) if (tradeOf('fix bug').includes(castFor(`f${i}`, NOON, new Set(), 'fix bug').id)) fits += 1
+  expect(fits > 130).toBe(true)
+})
+
+test('/krabben keeps a favorite for all mods, and lets it go again', async ($, on) => {
+  const files: Record<string, string> = {}
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/h' : undefined }) as never)
+  on('fs.exists', (_, e) => ({ value: e.path in files }))
+  on('fs.read', (_, e) => ({ value: files[e.path] }) as never)
+  on('fs.write', (_, e) => {
+    files[e.path] = String((e as { text?: unknown }).text)
+    return { value: undefined } as never
+  })
+  const run = async (args: string) => String(((await $.command.run({ command: 'krabben', args } as never)) as { text?: string }).text)
+  expect(await run('krabbe:pokal.geweih.rotnase.schnee.3aa0ff')).toContain('Lieblingskrabbe')
+  expect(files).toEqual({ '/h/.claude/krabbe.json': '{"code":"krabbe:pokal.geweih.rotnase.schnee.3aa0ff"}\n' })
+  expect(await run('quatsch')).toContain('kein Krabben-Code')
+  expect(await run('zufall')).toContain('ausgelost')
+  expect(files['/h/.claude/krabbe.json']).toBe('{"code":""}\n')
 })

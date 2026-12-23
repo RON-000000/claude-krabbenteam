@@ -60,7 +60,7 @@ export function nextCrew(before: CrewMember[], agents: readonly AgentInfo[], doi
     const endedAt = isLive ? 0 : was?.endedAt || now
     if (endedAt && now - endedAt > LINGER_MS) continue
     const seed = `${a.id}:${dice}`
-    const character = was?.character ?? castFor(seed, m, names).id
+    const character = was?.character ?? castFor(seed, m, names, `${a.type} ${a.description}`).id
     const tone = was?.tone ?? toneFor(seed, tones)
     names.add(character)
     tones.add(tone)

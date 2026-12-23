@@ -1,6 +1,6 @@
 {
   "name": "krabbenteam",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "description": "Pixel-Krabben über dem Eingabefeld: eine läuft Claudes Schritte ab, für jeden Sub-Agenten kommt ein eigener Charakter dazu, passend zu Jahreszeit, Wetter, Feiertag und Uhrzeit",
   "author": {
     "name": "RON-000000"
@@ -64,6 +64,12 @@
         "an",
         "aus"
       ]
+    },
+    "lieblingskrabbe": {
+      "type": "string",
+      "title": "Lieblingskrabbe",
+      "description": "Nur für diese Mod: Code aus dem Krabben-Studio. Leer: die Lieblingskrabbe aller Mods (/krabben mit einem Code), sonst eine zufällige, passend zur Aufgabe angezogene.",
+      "default": ""
     },
     "wetterort": {
       "type": "string",

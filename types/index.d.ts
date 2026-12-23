@@ -23,6 +23,6 @@ export type CrewPlan = {
 
 declare module 'claude-code' {
   interface PluginState {
-    krabbenteam: { crew: Shaped<CrewMember[]>; moment: Shaped<CrewMoment>; dice: number; plans: Shaped<CrewPlan[]>; isListed: boolean; ownsBars: boolean }
+    krabbenteam: { crew: Shaped<CrewMember[]>; moment: Shaped<CrewMoment>; dice: number; plans: Shaped<CrewPlan[]>; isListed: boolean; ownsBars: boolean; favorite: string }
   }
 }

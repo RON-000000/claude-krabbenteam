@@ -4,11 +4,13 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { CrewMember, CrewMoment, CrewPlan } from '../types'
 import { castFor, CHARACTERS, DEFAULT_CHARACTER, skyFor, toneFor } from './characters'
 import { clockText, MAX_ROWS, nextCrew, poseOfTool } from './crew'
-import { figure, POSES, TONES } from './figure'
+import { codeOf, crabOf } from './code'
+import { figure, POSES, shellOf, TONES } from './figure'
 import type { Outfit, Pose, ToneId } from './figure'
 import { FEASTS, HOURS, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from './moment'
 import type { Moment, Weather } from './moment'
 import { BAR_TOOL, isPlanTool, percentOf, planned, stillShown, turnEnded } from './plans'
+import { favoriteOf, readFavorite, writeFavorite } from './shared'
 import { poseOfPlan, track, TRACK_H, TRACK_W } from './track'
 
 const PANE = 'krabbenteam'
@@ -21,6 +23,8 @@ const plans = atom({ plugin: 'krabbenteam', key: 'plans' } as const, [], { shape
 const isListed = atom({ plugin: 'krabbenteam', key: 'isListed' } as const, false)
 // True once a bar of plan-progress is drawn here, so that mod's own row can go.
 const ownsBars = atom({ plugin: 'krabbenteam', key: 'ownsBars' } as const, false)
+// The code of the favorite crab that all crab mods share.
+const shared = atom({ plugin: 'krabbenteam', key: 'favorite' } as const, '')
 
 const WEATHER_MS = 30 * 60_000
 const doing = new Map<string, Pose>()
@@ -78,6 +82,11 @@ async function refresh($: EngineInterface): Promise<void> {
   }
 }
 
+async function recall($: EngineInterface): Promise<void> {
+  const code = await readFavorite($)
+  if (code !== (await read($, shared))) await update($, shared, () => code)
+}
+
 function watch($: EngineInterface): void {
   quiet = 0
   ticker ??= $.clock.every(1000, () => void refresh($).catch(() => undefined))
@@ -108,7 +117,12 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'krabben', description: 'Das heutige Krabbenteam ansehen und neu würfeln' })
     await update($, crew, () => [])
     void look($).catch(() => undefined)
+    void recall($).catch(() => undefined)
     watch($)
+    return next(e)
+  })
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) void recall($).catch(() => undefined)
     return next(e)
   })
   on('agent.spawn', async ($, e, next) => {
@@ -150,7 +164,15 @@ export const register: Register = (on, options) => {
     if (!hasWay || !(await read($, ownsBars))) return next(e)
     return next({ ...e, props: { ...e.props, rows: e.props.rows.filter(row => row.plugin !== 'plan-progress') } })
   })
-  on('command.run', { command: 'krabben' }, async $ => {
+  on('command.run', { command: 'krabben' }, async ($, e) => {
+    const word = (e.args ?? '').trim()
+    const given = crabOf(word)
+    if (given || /^(zufall|zufällig|aus)$/i.test(word)) {
+      await writeFavorite($, given ? codeOf(given) : '')
+      await recall($)
+      return { text: given ? 'Das ist jetzt deine Lieblingskrabbe, in allen Krabben-Mods.' : 'Die Krabben werden wieder ausgelost.' }
+    }
+    if (word) return { text: 'Das ist kein Krabben-Code. Er beginnt mit krabbe: und kommt aus dem Krabben-Studio. «/krabben zufall» lost wieder aus.' }
     await look($).catch(() => undefined)
     await $.ui.open({ id: PANE, title: 'Krabbenteam' })
     return { text: 'Das Krabbenteam ist da.' }
@@ -193,7 +215,7 @@ export const register: Register = (on, options) => {
   // The crab of a plan is cast by its name, so it stays the same one all the way.
   const walker = (p: CrewPlan, now: Moment) => {
     const seed = `weg:${p.id}:${p.steps[0]?.title ?? ''}`
-    return { character: castFor(seed, now, new Set()).id, tone: toneFor(seed, new Set()) }
+    return { character: castFor(seed, now, new Set(), `${p.title} ${p.steps.map(x => x.title).join(' ')}`).id, tone: toneFor(seed, new Set()) }
   }
   const stepOf = (p: CrewPlan) => {
     if (p.state === 'done') return 'Alles geschafft.'
@@ -202,7 +224,8 @@ export const register: Register = (on, options) => {
   }
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const [all, ways, now, listed] = await Promise.all([read($, crew), read($, plans), read($, moment), read($, isListed)])
+    const [all, ways, now, listed, code] = await Promise.all([read($, crew), read($, plans), read($, moment), read($, isListed), read($, shared)])
+    const favorite = favoriteOf(options.lieblingskrabbe, code)?.outfit
     const shownWays = hasWay ? ways : []
     if ((!all.length && !shownWays.length) || e.props.hasSurvey) return next(e)
     const shown = all.slice(0, MAX_ROWS)
@@ -213,10 +236,10 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           {shownWays.map(p => {
             const done = Math.round((percentOf(p) / 100) * 20)
-            const tint = TONES[dress(walker(p, now), now).tone].base
+            const tint = shellOf((favorite ?? dress(walker(p, now), now)).tone).base
             return <Text wrap="truncate">{p.title} <Text color={tint}>{'━'.repeat(done)}▟█▙</Text><Text dimColor>{'─'.repeat(20 - done)}⚑ {percentOf(p)} % {stepOf(p)}</Text></Text>
           })}
-          {shown.map(m => <Text wrap="truncate"><Text color={TONES[dress(m, now).tone].base}>▟█▙</Text> {isDressed ? `${who(m).name}: ` : ''}{m.task} <Text dimColor>{line(m)} {quip(m)}</Text></Text>)}
+          {shown.map(m => <Text wrap="truncate"><Text color={shellOf(dress(m, now).tone).base}>▟█▙</Text> {isDressed ? `${who(m).name}: ` : ''}{m.task} <Text dimColor>{line(m)} {quip(m)}</Text></Text>)}
           {rest > 0 && <Text dimColor>und {rest} weitere</Text>}
           {await next(e)}
         </Box>
@@ -228,7 +251,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {shownWays.map(p => {
           const one = walker(p, now)
-          const outfit = dress(one, now)
+          const outfit = favorite ?? dress(one, now)
           return (
             <Box key={p.id} flexDirection="column">
               <Box flexDirection="row" alignItems="center" gap={1}>
@@ -236,7 +259,7 @@ export const register: Register = (on, options) => {
                 <Text dimColor wrap="truncate">{stepOf(p)}</Text>
               </Box>
               <Box flexDirection="row" alignItems="center" gap={1}>
-                <Svg source={track(p, outfit, TONES[outfit.tone].base, poseOfPlan(p, e.props.isWorking), moves)} alt={`${p.title}: ${percentOf(p)} Prozent`} width={width} height={Math.round((width * TRACK_H) / TRACK_W)} isInteractive />
+                <Svg source={track(p, outfit, shellOf(outfit.tone).base, poseOfPlan(p, e.props.isWorking), moves)} alt={`${p.title}: ${percentOf(p)} Prozent`} width={width} height={Math.round((width * TRACK_H) / TRACK_W)} isInteractive />
                 <Text dimColor>{percentOf(p)} %</Text>
                 <Button key={`liste:${p.id}`} plain dimColor onPress={() => update($, isListed, v => !v)}>{listed ? 'Weniger' : 'Schritte'}</Button>
                 <Button key={`weg:${p.id}`} plain dimColor label="×" onPress={() => update($, plans, xs => xs.filter(x => x.id !== p.id))} />
