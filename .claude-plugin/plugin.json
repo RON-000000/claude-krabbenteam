@@ -1,0 +1,13 @@
+{
+  "name": "krabbenteam",
+  "version": "0.1.0",
+  "description": "Zeigt jeden laufenden Sub-Agenten als kleine Pixel-Figur über dem Eingabefeld, mit einer Pose je nach Tätigkeit",
+  "author": { "name": "RON-000000" },
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "farbe": { "type": "string", "title": "Farbe", "description": "Farbe der Figuren", "default": "ton", "options": ["ton", "terrakotta", "meer", "moos", "flieder"] },
+    "huete": { "type": "string", "title": "Hüte", "description": "nach Aufgabe: Zauberhut fürs Suchen, Krone fürs Planen, Bauhelm für allgemeine Aufgaben. samichlaus: alle tragen die rote Mütze", "default": "nach Aufgabe", "options": ["nach Aufgabe", "samichlaus", "keine"] },
+    "bewegung": { "type": "string", "title": "Bewegung", "description": "aus: die Figuren stehen still", "default": "an", "options": ["an", "aus"] }
+  }
+}

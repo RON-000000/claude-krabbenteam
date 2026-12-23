@@ -1,0 +1,5 @@
+{
+  "name": "krabbenteam-lokal",
+  "owner": { "name": "RON-000000" },
+  "plugins": [{ "name": "krabbenteam", "source": "./", "description": "Sub-Agenten als Pixel-Figuren über dem Eingabefeld" }]
+}
