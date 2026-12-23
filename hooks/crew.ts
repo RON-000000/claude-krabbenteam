@@ -31,6 +31,28 @@ export function poseOfTool(tool: string, command = ''): Pose {
   return /^(Skill|mcp__)/.test(tool) ? 'zaubern' : 'laufen'
 }
 
+const short = (s: string, n = 48) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t }
+const nameOf = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? path
+
+/** What a call is about, in a few words to stand behind its pose: a file, a search, a page, a command's own description. */
+export function detailOf(input: Record<string, unknown>): string {
+  const of = (key: string) => (typeof input[key] === 'string' ? (input[key] as string).trim() : '')
+  const path = of('file_path') || of('notebook_path')
+  if (path) return short(nameOf(path))
+  if (of('url')) {
+    try {
+      return short(new URL(of('url')).hostname.replace(/^www\./, ''))
+    } catch {
+      return ''
+    }
+  }
+  if (of('pattern') || of('query')) return short(`«${of('pattern') || of('query')}»`)
+  if (of('description')) return short(of('description'))
+  return short(of('command') || of('skill'), 40)
+}
+
+export type Doing = { pose: Pose; detail: string }
+
 export function poseOf(status: string, doing: Pose | undefined, id: string, m: Pick<Moment, 'hour' | 'isNight'>): Pose {
   if (status === 'completed' || status === 'idle') return (['ziel', 'pokal', 'konfetti'] as const)[Math.floor(chance(id + 'end') * 3)] ?? 'ziel'
   if (status === 'failed') return 'fehler'
@@ -47,7 +69,7 @@ export function modelName(id: string | undefined): string {
 export const clockText = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** The next crew: every live agent, and those that ended while on show, for a moment. Who and which color are kept from the first beat on. */
-export function nextCrew(before: CrewMember[], agents: readonly AgentInfo[], doing: ReadonlyMap<string, Pose>, now: number, m: Moment, dice = 0): CrewMember[] {
+export function nextCrew(before: CrewMember[], agents: readonly AgentInfo[], doing: ReadonlyMap<string, Doing>, now: number, m: Moment, dice = 0): CrewMember[] {
   const known = new Map(before.map(x => [x.id, x]))
   const names = new Set(before.map(x => x.character))
   const tones = new Set(before.map(x => x.tone))
@@ -64,8 +86,11 @@ export function nextCrew(before: CrewMember[], agents: readonly AgentInfo[], doi
     const tone = was?.tone ?? toneFor(seed, tones)
     names.add(character)
     tones.add(tone)
+    // Between calls the agent's own progress note says most, where it has one that is not just its task.
+    const note = a.label && a.label !== a.description ? short(a.label, 70) : ''
+    const detail = isLive && a.status === 'running' ? doing.get(a.id)?.detail || note : ''
     out.push({
-      id: a.id, task: a.description, model: modelName(a.model), pose: poseOf(a.status, doing.get(a.id), a.id, m), endedAt, character, tone,
+      id: a.id, task: a.description, model: modelName(a.model), pose: poseOf(a.status, doing.get(a.id)?.pose, a.id, m), endedAt, character, tone, detail,
       seconds: endedAt && was?.endedAt ? was.seconds : Math.max(0, Math.round((now - a.startTime) / 1000)),
     })
   }

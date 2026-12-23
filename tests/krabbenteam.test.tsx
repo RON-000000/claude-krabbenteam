@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { castFor, CHARACTERS, skyFor, toneFor, tradeOf, weightsOf } from '../hooks/characters'
 import { codeOf, crabOf } from '../hooks/code'
-import { LINGER_MS, nextCrew, poseOf, poseOfTool } from '../hooks/crew'
+import { detailOf, LINGER_MS, nextCrew, poseOf, poseOfTool } from '../hooks/crew'
 import { easter, FEASTS, HOURS, feastOf, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from '../hooks/moment'
 
 import { figure, shellOf } from '../hooks/figure'
@@ -112,7 +112,7 @@ test('a spawned agent gets a row, with the weather asked once', async ($, on) =>
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ plugin: 'krabbenteam', component: 'AbovePrompt', surface, props: { hasSurvey: false } } as never)
     expect((await ui.find({ type: 'Text', text: /Tests schreiben/ })) !== undefined).toBe(true)
-    expect((await ui.find({ type: 'Text', text: /Opus · überlegt · 0:0\d/ })) !== undefined).toBe(true)
+    expect((await ui.find({ type: 'Text', text: /überlegt.* · Opus · 0:0\d/ })) !== undefined).toBe(true)
     if (surface === 'desktop') expect(String((await ui.find({ type: 'Svg' }))?.props.source).includes('fall0')).toBe(true)
     await ui.unmount()
   }
@@ -213,4 +213,17 @@ test('/krabben keeps a favorite for all mods, and lets it go again', async ($, o
   expect(await run('quatsch')).toContain('kein Krabben-Code')
   expect(await run('zufall')).toContain('ausgelost')
   expect(files['/h/.claude/krabbe.json']).toBe('{"code":""}\n')
+})
+
+test('the second line says what an agent is at', () => {
+  expect(detailOf({ file_path: '/p/src/register.tsx', old_string: 'x' })).toBe('register.tsx')
+  expect(detailOf({ pattern: 'getUser' })).toBe('«getUser»')
+  expect(detailOf({ url: 'https://www.anthropic.com/news?x=1' })).toBe('anthropic.com')
+  expect(detailOf({ url: 'kaputt' })).toBe('')
+  expect(detailOf({ command: 'npm test', description: 'Tests laufen lassen' })).toBe('Tests laufen lassen')
+  expect(detailOf({ command: 'x'.repeat(90) }).length).toBe(40)
+  const doing = new Map([['a1', { pose: 'lesen' as const, detail: 'a.ts' }]])
+  expect(nextCrew([], [agent('running', { label: 'Tests schreiben' })], doing, 5000, NOON)[0]?.detail).toBe('a.ts')
+  expect(nextCrew([], [agent('running', { label: 'Schreibt die letzten Tests' })], new Map(), 5000, NOON)[0]?.detail).toBe('Schreibt die letzten Tests')
+  expect(nextCrew([], [agent('running', { label: 'Tests schreiben' })], new Map(), 5000, NOON)[0]?.detail).toBe('')
 })

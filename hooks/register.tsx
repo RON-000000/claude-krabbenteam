@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { CrewMember, CrewMoment, CrewPlan } from '../types'
 import { castFor, CHARACTERS, DEFAULT_CHARACTER, skyFor, toneFor } from './characters'
-import { clockText, MAX_ROWS, nextCrew, poseOfTool } from './crew'
+import { clockText, detailOf, MAX_ROWS, nextCrew, poseOfTool } from './crew'
+import type { Doing } from './crew'
 import { codeOf, crabOf } from './code'
 import { figure, POSES, shellOf, TONES } from './figure'
 import type { Outfit, Pose, ToneId } from './figure'
@@ -15,7 +16,7 @@ import { poseOfPlan, track, TRACK_H, TRACK_W } from './track'
 
 const PANE = 'krabbenteam'
 const QUIET_DAY: CrewMoment = { season: 'winter', hour: 'tag', isWeekend: false, isNight: false }
-const crew = atom({ plugin: 'krabbenteam', key: 'crew' } as const, [], { shape: 'crew-2' })
+const crew = atom({ plugin: 'krabbenteam', key: 'crew' } as const, [], { shape: 'crew-3' })
 const moment = atom({ plugin: 'krabbenteam', key: 'moment' } as const, QUIET_DAY, { shape: 'moment-1' })
 const dice = atom({ plugin: 'krabbenteam', key: 'dice' } as const, 0)
 
@@ -27,7 +28,7 @@ const ownsBars = atom({ plugin: 'krabbenteam', key: 'ownsBars' } as const, false
 const shared = atom({ plugin: 'krabbenteam', key: 'favorite' } as const, '')
 
 const WEATHER_MS = 30 * 60_000
-const doing = new Map<string, Pose>()
+const doing = new Map<string, Doing>()
 let ticker: { cancel: () => void } | undefined
 let quiet = 0
 let offset: number | undefined
@@ -105,12 +106,18 @@ export const register: Register = (on, options) => {
     const tone = fixedTone ?? (m.tone in TONES ? (m.tone as ToneId) : 'ton')
     return isDressed ? { tone, hat: who(m).hat, face: who(m).face, sky: skyFor(now) } : { tone, hat: 'keiner', face: 'keins', sky: 'keiner' }
   }
-  const line = (m: CrewMember) => [m.model, POSES[m.pose as Pose] ?? '', clockText(m.seconds)].filter(Boolean).join(' · ')
+  /** The second line: what the agent does right now and with what, then who and how long. */
+  const line = (m: CrewMember) => {
+    const act = POSES[m.pose as Pose] ?? ''
+    // A progress note is a sentence of its own; a file or a search goes behind the word for the pose.
+    const now = m.detail ? (m.pose === 'denken' ? m.detail : `${act}: ${m.detail}`) : [act, quip(m)].filter(Boolean).join(' ')
+    return [now, m.model, clockText(m.seconds)].filter(Boolean).join(' · ')
+  }
   const quip = (m: CrewMember) => {
     if (!talks) return ''
     if (m.pose === 'fehler') return '«Autsch.»'
     if (m.pose === 'aufgeben') return '«Na gut.»'
-    return m.endedAt ? `«${who(m).done}»` : m.pose === 'denken' || m.seconds % 40 < 12 ? `«${who(m).says}»` : ''
+    return m.endedAt ? `«${who(m).done}»` : m.pose === 'denken' ? `«${who(m).says}»` : ''
   }
 
   on('session.start', async ($, e, next) => {
@@ -141,14 +148,14 @@ export const register: Register = (on, options) => {
       }
       return next(e)
     }
-    const pose = poseOfTool(e.tool, 'command' in e && typeof e.command === 'string' ? e.command : '')
-    doing.set(id, pose)
+    const at: Doing = { pose: poseOfTool(e.tool, 'command' in e && typeof e.command === 'string' ? e.command : ''), detail: detailOf(e as unknown as Record<string, unknown>) }
+    doing.set(id, at)
     watch($)
     try {
       return await next(e)
     } finally {
       // Between calls the agent thinks, unless another call has begun.
-      $.clock.after(1500, () => void (doing.get(id) === pose && doing.delete(id)))
+      $.clock.after(1500, () => void (doing.get(id) === at && doing.delete(id)))
     }
   })
   on('turn.complete', async ($, e, next) => {
@@ -239,14 +246,15 @@ export const register: Register = (on, options) => {
             const tint = shellOf((favorite ?? dress(walker(p, now), now)).tone).base
             return <Text wrap="truncate">{p.title} <Text color={tint}>{'━'.repeat(done)}▟█▙</Text><Text dimColor>{'─'.repeat(20 - done)}⚑ {percentOf(p)} % {stepOf(p)}</Text></Text>
           })}
-          {shown.map(m => <Text wrap="truncate"><Text color={shellOf(dress(m, now).tone).base}>▟█▙</Text> {isDressed ? `${who(m).name}: ` : ''}{m.task} <Text dimColor>{line(m)} {quip(m)}</Text></Text>)}
+          {shown.map(m => <Text wrap="truncate"><Text color={shellOf(dress(m, now).tone).base}>▟█▙</Text> {isDressed ? `${who(m).name}: ` : ''}{m.task} <Text dimColor>{line(m)}</Text></Text>)}
           {rest > 0 && <Text dimColor>und {rest} weitere</Text>}
           {await next(e)}
         </Box>
       )
     }
     const { Box, Text, Svg, Button } = $.ui.resolve(e)
-    const width = Math.max(220, Math.min(TRACK_W, e.props.bodyColumns * 8 - 90))
+    const width = Math.max(220, Math.min(620, e.props.bodyColumns * 7))
+    const isWide = e.props.bodyColumns >= 60
     return (
       <Box flexDirection="column">
         {shownWays.map(p => {
@@ -255,31 +263,36 @@ export const register: Register = (on, options) => {
           return (
             <Box key={p.id} flexDirection="column">
               <Box flexDirection="row" alignItems="center" gap={1}>
-                <Text bold wrap="truncate">{p.title}</Text>
-                <Text dimColor wrap="truncate">{stepOf(p)}</Text>
-              </Box>
-              <Box flexDirection="row" alignItems="center" gap={1}>
-                <Svg source={track(p, outfit, shellOf(outfit.tone).base, poseOfPlan(p, e.props.isWorking), moves)} alt={`${p.title}: ${percentOf(p)} Prozent`} width={width} height={Math.round((width * TRACK_H) / TRACK_W)} isInteractive />
-                <Text dimColor>{percentOf(p)} %</Text>
-                <Button key={`liste:${p.id}`} plain dimColor onPress={() => update($, isListed, v => !v)}>{listed ? 'Weniger' : 'Schritte'}</Button>
-                <Button key={`weg:${p.id}`} plain dimColor label="×" onPress={() => update($, plans, xs => xs.filter(x => x.id !== p.id))} />
-              </Box>
-              {listed && p.steps.map((s, i) => (
-                <Box key={`${p.id}:${i}`} flexDirection="row" alignItems="center" gap={1}>
-                  <Svg source={figure(s.status === 'done' ? 'ziel' : s.status === 'failed' ? 'fehler' : s.status === 'active' ? poseOfPlan(p, e.props.isWorking) : 'schlafen', { ...outfit, sky: 'keiner', tone: s.status === 'open' ? 'kiesel' : outfit.tone }, moves && s.status === 'active')} alt={s.status === 'done' ? 'erledigt' : s.status === 'active' ? 'läuft' : 'offen'} width={30} height={24} isInteractive />
-                  <Text dimColor={s.status !== 'active'}>{s.title}</Text>
+                <Box flexGrow={1} flexShrink={1} overflow="hidden">
+                  <Text wrap="truncate-end"><Text bold>{p.title}</Text><Text dimColor>{`  ${stepOf(p)}`}</Text></Text>
                 </Box>
-              ))}
+                <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+                  <Text dimColor wrap="truncate-end">{`${p.steps.filter(x => x.status === 'done').length}/${p.steps.length}`}</Text>
+                  <Button key={`liste:${p.id}`} plain dimColor onPress={() => update($, isListed, v => !v)}>{listed ? 'Weniger' : 'Schritte'}</Button>
+                  <Button key={`weg:${p.id}`} plain dimColor label="×" onPress={() => update($, plans, xs => xs.filter(x => x.id !== p.id))} />
+                </Box>
+              </Box>
+              <Svg source={track(p, outfit, shellOf(outfit.tone).base, poseOfPlan(p, e.props.isWorking), moves)} alt={`${p.title}: ${percentOf(p)} Prozent`} width={width} height={Math.round((width * TRACK_H) / TRACK_W)} isInteractive />
+              {listed && (
+                <Box flexDirection="row" flexWrap="wrap">
+                  {p.steps.map((s, i) => (
+                    <Box key={`${p.id}:${i}`} width={isWide ? '50%' : '100%'} flexDirection="row" alignItems="center" gap={1} overflow="hidden">
+                      <Svg source={figure(s.status === 'done' ? 'ziel' : s.status === 'failed' ? 'fehler' : s.status === 'active' ? poseOfPlan(p, e.props.isWorking) : 'schlafen', { ...outfit, sky: 'keiner', tone: s.status === 'open' ? 'kiesel' : outfit.tone }, moves && s.status === 'active')} alt={s.status === 'done' ? 'erledigt' : s.status === 'active' ? 'läuft' : 'offen'} width={25} height={20} isInteractive />
+                      <Text dimColor={s.status !== 'active'} wrap="truncate-end">{s.title}</Text>
+                    </Box>
+                  ))}
+                </Box>
+              )}
             </Box>
           )
         })}
         {shown.map(m => (
           <Box key={m.id} flexDirection="row" alignItems="center" gap={1}>
             <Svg source={figure(m.pose as Pose, dress(m, now), moves)} alt={POSES[m.pose as Pose] ?? ''} width={50} height={40} isInteractive />
-            {isDressed && <Text bold>{who(m).name}</Text>}
-            <Text wrap="truncate">{m.task}</Text>
-            <Text dimColor>{line(m)}</Text>
-            {quip(m) !== '' && <Text dimColor italic wrap="truncate">{quip(m)}</Text>}
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden">
+              <Text wrap="truncate-end">{isDressed && <Text bold>{`${who(m).name}  `}</Text>}{m.task}</Text>
+              <Text dimColor wrap="truncate-end">{line(m)}</Text>
+            </Box>
           </Box>
         ))}
         {rest > 0 && <Text dimColor>und {rest} weitere</Text>}

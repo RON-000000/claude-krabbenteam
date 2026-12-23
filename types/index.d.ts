@@ -3,6 +3,8 @@ export type CrewMember = {
   task: string
   model: string
   pose: string
+  /** What it is at, such as the file it reads; '' where nothing is known. */
+  detail: string
   seconds: number
   endedAt: number
   character: string
