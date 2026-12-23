@@ -1,55 +1,123 @@
 import type { AgentInfo } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
-import { hatOf, LINGER_MS, nextCrew, poseOf } from '../hooks/crew'
+import { castFor, CHARACTERS, skyFor, toneFor, weightsOf } from '../hooks/characters'
+import { LINGER_MS, nextCrew, poseOf, poseOfTool } from '../hooks/crew'
+import { easter, FEASTS, HOURS, feastOf, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from '../hooks/moment'
 
+const at = (iso: string) => momentOf(Date.parse(iso + 'Z'))
+const NOON = at('2026-06-10T14:00')
 const agent = (status: string, more = {}) =>
   ({ id: 'a1', description: 'Tests schreiben', type: 'Explore', status, kind: 'local_agent', startTime: 1000, model: 'claude-opus-5-6', ...more }) as unknown as AgentInfo
 
-test('the pose follows status and tool', () => {
-  expect(poseOf('running', undefined)).toBe('denken')
-  expect(poseOf('running', 'Grep')).toBe('suchen')
-  expect(poseOf('running', 'Edit')).toBe('bauen')
-  expect(poseOf('running', 'Bash')).toBe('laufen')
-  expect(poseOf('waiting', 'Bash')).toBe('warten')
-  expect(poseOf('completed', 'Bash')).toBe('ziel')
-  expect(poseOf('killed', undefined)).toBe('fehler')
+test('tools have their pose', () => {
+  expect(poseOfTool('Read')).toBe('lesen')
+  expect(poseOfTool('Grep')).toBe('suchen')
+  expect(poseOfTool('WebSearch')).toBe('web')
+  expect(poseOfTool('Edit')).toBe('bauen')
+  expect(poseOfTool('Bash', 'npm test')).toBe('testen')
+  expect(poseOfTool('Bash', 'git commit -m x')).toBe('packen')
+  expect(poseOfTool('Bash', 'node a.js')).toBe('laufen')
+  expect(poseOfTool('mcp__notion__fetch')).toBe('zaubern')
 })
 
-test('an ended agent keeps its time, lingers and leaves', () => {
-  const live = nextCrew([], [agent('running')], new Map(), 11000)
+test('waiting follows the hour, an end is a win', () => {
+  expect(poseOf('waiting', undefined, 'a', NOON)).toBe('warten')
+  expect(poseOf('waiting', undefined, 'a', at('2026-06-10T07:00'))).toBe('kaffee')
+  expect(poseOf('waiting', undefined, 'a', at('2026-06-10T23:30'))).toBe('schlafen')
+  expect(['ziel', 'pokal', 'konfetti'].includes(poseOf('completed', undefined, 'a', NOON))).toBe(true)
+  expect(poseOf('killed', undefined, 'a', NOON)).toBe('aufgeben')
+})
+
+test('feasts fall on their days', () => {
+  expect(new Date(easter(2026)).toISOString().slice(0, 10)).toBe('2026-04-05')
+  expect(new Date(easter(2027)).toISOString().slice(0, 10)).toBe('2027-03-28')
+  expect(feastOf(2026, 12, 23)).toBe('weihnachten')
+  expect(feastOf(2026, 12, 6)).toBe('samichlaus')
+  expect(feastOf(2026, 8, 1)).toBe('august')
+  expect(feastOf(2026, 2, 12)).toBe('fasnacht')
+  expect(feastOf(2026, 5, 10)).toBe('muttertag')
+  expect(feastOf(2026, 6, 10)).toBe(undefined)
+})
+
+test('weather codes and offsets read right', () => {
+  expect(weatherOf(0, 5)).toBe('sonne')
+  expect(weatherOf(2, 55)).toBe('wind')
+  expect(weatherOf(63, 5)).toBe('regen')
+  expect(weatherOf(75, 5)).toBe('schnee')
+  expect(weatherOf(96, 5)).toBe('gewitter')
+  expect(minutesOffset('+0100')).toBe(60)
+  expect(minutesOffset('-0330')).toBe(-210)
+})
+
+test('every tag has a character and every character a tag', () => {
+  const tags = ['immer', 'wochenende', ...Object.keys(SEASONS), ...Object.keys(FEASTS), ...Object.keys(WEATHERS), ...Object.keys(HOURS).filter(h => h !== 'tag')]
+  for (const tag of tags) expect(CHARACTERS.some(c => c.when === tag)).toBe(true)
+  for (const c of CHARACTERS) expect(tags.includes(c.when)).toBe(true)
+  expect(new Set(CHARACTERS.map(c => c.id)).size).toBe(CHARACTERS.length)
+})
+
+test('a team is dressed for the day, all different', () => {
+  const xmas = { ...at('2026-12-24T19:00'), weather: 'schnee' as const }
+  const allowed = new Set(weightsOf(xmas).map(([tag]) => tag))
+  const names = new Set<string>()
+  const tones = new Set<string>()
+  for (let i = 0; i < 12; i += 1) {
+    const who = castFor(`x${i}`, xmas, names)
+    expect(allowed.has(who.when)).toBe(true)
+    expect(names.has(who.id)).toBe(false)
+    const tone = toneFor(`x${i}`, tones)
+    expect(tones.has(tone)).toBe(false)
+    names.add(who.id)
+    tones.add(tone)
+  }
+  expect(skyFor(xmas)).toBe('schnee')
+})
+
+test('an agent keeps character, color and time, lingers and leaves', () => {
+  const live = nextCrew([], [agent('running')], new Map(), 11000, NOON)
   expect(live[0]?.seconds).toBe(10)
-  const done = nextCrew(live, [agent('completed')], new Map(), 12000)
-  expect(done[0]?.pose).toBe('ziel')
-  const later = nextCrew(done, [agent('completed')], new Map(), 20000)
+  const done = nextCrew(live, [agent('completed')], new Map(), 12000, at('2026-12-24T23:00'))
+  expect(done[0]?.character).toBe(live[0]?.character)
+  expect(done[0]?.tone).toBe(live[0]?.tone)
+  const later = nextCrew(done, [agent('completed')], new Map(), 20000, NOON)
   expect(later[0]?.seconds).toBe(done[0]?.seconds)
-  expect(nextCrew(later, [agent('completed')], new Map(), 12001 + LINGER_MS)).toEqual([])
+  expect(nextCrew(later, [agent('completed')], new Map(), 12001 + LINGER_MS, NOON)).toEqual([])
+  expect(nextCrew([], [agent('completed')], new Map(), 5000, NOON)).toEqual([])
 })
 
-test('agents that ended before the mod saw them stay out', () => {
-  expect(nextCrew([], [agent('completed')], new Map(), 5000)).toEqual([])
-})
-
-test('hats follow the task or the option', () => {
-  expect(hatOf('Explore', 'nach Aufgabe')).toBe('zauberer')
-  expect(hatOf('general-purpose', 'nach Aufgabe')).toBe('helm')
-  expect(hatOf('Explore', 'samichlaus')).toBe('samichlaus')
-  expect(hatOf('Plan', 'keine')).toBe('keiner')
-})
-
-test('a row draws on every surface', async ($, on) => {
-  const member = { id: 'a1', task: 'Tests schreiben', type: 'Explore', model: 'Opus', pose: 'suchen', seconds: 65, endedAt: 0 }
-  on('state.get', () => ({ value: { value: { shape: 'crew-1', value: [member] }, version: 1 } }) as never)
+test('a spawned agent gets a row, with the weather asked once', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-24T12:00Z') })
+  const asked: string[] = []
+  on('http.fetch', (_, e) => {
+    asked.push(new URL(e.url).host)
+    const text = e.url.includes('geocoding') ? '{"results":[{"latitude":47.4,"longitude":8.5}]}' : '{"current":{"weather_code":73,"wind_speed_10m":5}}'
+    return { value: { status: 200, ok: true, headers: {}, text } }
+  })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '+0100\n', stderr: '' } }) as never)
+  on('command.register', () => ({ value: { command: 'krabben' } }))
+  on('agent.list', () => ({ value: [agent('running', { startTime: Date.parse('2026-12-24T11:59:56Z') })] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
   })
-  for (const surface of ['terminal', 'desktop'] as const) {
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1000)
+  await clock.advance(1000)
+  for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ plugin: 'krabbenteam', component: 'AbovePrompt', surface, props: { hasSurvey: false } } as never)
-    const found = await ui.find({ type: 'Text', text: /engine/ })
-    expect(found?.text).toBe('engine')
-    expect((await ui.find({ type: 'Text', text: /1:05/ })) !== undefined).toBe(true)
-    if (surface === 'desktop') expect((await ui.find({ type: 'Svg' }))?.type).toBe('Svg')
+    expect((await ui.find({ type: 'Text', text: /Tests schreiben/ })) !== undefined).toBe(true)
+    expect((await ui.find({ type: 'Text', text: /Opus · überlegt · 0:0\d/ })) !== undefined).toBe(true)
+    if (surface === 'desktop') expect(String((await ui.find({ type: 'Svg' }))?.props.source).includes('fall0')).toBe(true)
     await ui.unmount()
   }
+  const pane = await $.ui.mount({
+    plugin: 'krabbenteam', component: 'Pane', requestId: 'krabbenteam', surface: 'desktop',
+    props: { title: 'Krabbenteam', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await pane.find({ type: 'Text', text: /Weihnachten · Winter · Tag · Schnee/ })) !== undefined).toBe(true)
+  await pane.press({ key: 'roll' })
+  await pane.unmount()
+  expect(asked).toEqual(['geocoding-api.open-meteo.com', 'api.open-meteo.com'])
 })

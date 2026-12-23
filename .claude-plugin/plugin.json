@@ -1,13 +1,75 @@
 {
   "name": "krabbenteam",
-  "version": "0.1.0",
-  "description": "Zeigt jeden laufenden Sub-Agenten als kleine Pixel-Figur über dem Eingabefeld, mit einer Pose je nach Tätigkeit",
-  "author": { "name": "RON-000000" },
+  "version": "0.2.0",
+  "description": "Zeigt jeden laufenden Sub-Agenten als Pixel-Charakter über dem Eingabefeld: mit eigener Persönlichkeit je nach Jahreszeit, Wetter, Feiertag und Uhrzeit",
+  "author": {
+    "name": "RON-000000"
+  },
   "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
-    "farbe": { "type": "string", "title": "Farbe", "description": "Farbe der Figuren", "default": "ton", "options": ["ton", "terrakotta", "meer", "moos", "flieder"] },
-    "huete": { "type": "string", "title": "Hüte", "description": "nach Aufgabe: Zauberhut fürs Suchen, Krone fürs Planen, Bauhelm für allgemeine Aufgaben. samichlaus: alle tragen die rote Mütze", "default": "nach Aufgabe", "options": ["nach Aufgabe", "samichlaus", "keine"] },
-    "bewegung": { "type": "string", "title": "Bewegung", "description": "aus: die Figuren stehen still", "default": "an", "options": ["an", "aus"] }
+    "farbe": {
+      "type": "string",
+      "title": "Farbe",
+      "description": "zufällig: jeder Agent bekommt eine andere. Sonst tragen alle dieselbe.",
+      "default": "zufällig",
+      "options": [
+        "zufällig",
+        "ton",
+        "terrakotta",
+        "koralle",
+        "kirsche",
+        "himbeere",
+        "flieder",
+        "traube",
+        "enzian",
+        "himmel",
+        "meer",
+        "minze",
+        "moos",
+        "limette",
+        "honig",
+        "kuerbis",
+        "marroni",
+        "kiesel",
+        "rahm"
+      ]
+    },
+    "kostueme": {
+      "type": "string",
+      "title": "Charaktere",
+      "description": "an: jeder Agent hat Namen, Hut und Eigenart nach Jahreszeit, Wetter, Feiertag und Uhrzeit. aus: schlichte Figuren ohne Namen.",
+      "default": "an",
+      "options": [
+        "an",
+        "aus"
+      ]
+    },
+    "sprueche": {
+      "type": "string",
+      "title": "Sprüche",
+      "description": "Ein kurzer Spruch des Charakters am Ende der Zeile",
+      "default": "an",
+      "options": [
+        "an",
+        "aus"
+      ]
+    },
+    "wetterort": {
+      "type": "string",
+      "title": "Ort fürs Wetter",
+      "description": "Ortsname, zum Beispiel Bern. Er geht an den Wetterdienst Open-Meteo, sonst nichts. aus: kein Wetter, keine Netzabfrage.",
+      "default": "Zürich"
+    },
+    "bewegung": {
+      "type": "string",
+      "title": "Bewegung",
+      "description": "aus: die Figuren stehen still",
+      "default": "an",
+      "options": [
+        "an",
+        "aus"
+      ]
+    }
   }
 }
