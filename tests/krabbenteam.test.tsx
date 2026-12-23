@@ -5,6 +5,8 @@ import { castFor, CHARACTERS, skyFor, toneFor, weightsOf } from '../hooks/charac
 import { LINGER_MS, nextCrew, poseOf, poseOfTool } from '../hooks/crew'
 import { easter, FEASTS, HOURS, feastOf, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from '../hooks/moment'
 
+import { APP_STEPS, BAR_TOOL, percentOf, planned, turnEnded } from '../hooks/plans'
+
 const at = (iso: string) => momentOf(Date.parse(iso + 'Z'))
 const NOON = at('2026-06-10T14:00')
 const agent = (status: string, more = {}) =>
@@ -120,4 +122,50 @@ test('a spawned agent gets a row, with the weather asked once', async ($, on) =>
   await pane.press({ key: 'roll' })
   await pane.unmount()
   expect(asked).toEqual(['geocoding-api.open-meteo.com', 'api.open-meteo.com'])
+})
+
+test('the steps of the app are followed', () => {
+  const items = ['Lesen', 'Bauen', 'Testen'].map((content, i) => ({ content, status: i ? 'pending' : 'in_progress' }))
+  let p = planned([], APP_STEPS, { items }, 0)
+  p = planned(p, APP_STEPS, { advance: true }, 0)
+  expect(p[0]?.steps.map(s => s.status)).toEqual(['done', 'active', 'open'])
+  p = planned(p, APP_STEPS, { done: [2], start: 3 }, 0)
+  expect(p[0]?.steps.map(s => s.status)).toEqual(['done', 'done', 'active'])
+  expect(turnEnded(p, false, 5)[0]?.state).toBe('running')
+  p = turnEnded(p, true, 5)
+  expect(p[0]?.state).toBe('done')
+  expect(percentOf(p[0]!)).toBe(100)
+})
+
+test('the bars of plan-progress are followed', () => {
+  let p = planned([], BAR_TOOL, { id: 'x', title: 'Handyversion', stages: [{ name: 'A', steps: ['eins', { title: 'zwei' }] }, { name: 'B', steps: ['drei'] }] }, 0)
+  expect(p[0]?.steps.map(s => s.status)).toEqual(['active', 'open', 'open'])
+  p = planned(p, BAR_TOOL, { id: 'x', next: true }, 0)
+  p = planned(p, BAR_TOOL, { id: 'x', state: 'needs_input', note: 'Welche Farbe?' }, 0)
+  expect(p[0]?.state).toBe('asks')
+  p = planned(p, BAR_TOOL, { id: 'x', done: ['zwei'], active: 'drei' }, 0)
+  expect(p[0]?.steps.map(s => s.status)).toEqual(['done', 'done', 'active'])
+  p = planned(p, BAR_TOOL, { id: 'x', next: true }, 9)
+  expect(p[0]?.state).toBe('done')
+  expect(p[0]?.endedAt).toBe(9)
+})
+
+test('a plan call draws a way, and its list opens', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', () => ({ result: {} }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  await $.tool.call({ tool: BAR_TOOL, id: 'x', title: 'Handyversion', steps: ['Lesen', 'Bauen'] } as never)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ plugin: 'krabbenteam', component: 'AbovePrompt', surface, props: { hasSurvey: false, isWorking: true, bodyColumns: 100 } } as never)
+    expect((await ui.find({ type: 'Text', text: /Handyversion/ })) !== undefined).toBe(true)
+    if (surface === 'desktop') {
+      expect((await ui.find({ type: 'Text', text: /^Bauen$/ })) === undefined).toBe(true)
+      await ui.press({ key: 'liste:balken:x' })
+      expect((await ui.find({ type: 'Text', text: /^Bauen$/ })) !== undefined).toBe(true)
+    }
+    await ui.unmount()
+  }
 })

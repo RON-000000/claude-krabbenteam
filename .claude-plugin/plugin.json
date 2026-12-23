@@ -1,7 +1,7 @@
 {
   "name": "krabbenteam",
-  "version": "0.2.0",
-  "description": "Zeigt jeden laufenden Sub-Agenten als Pixel-Charakter über dem Eingabefeld: mit eigener Persönlichkeit je nach Jahreszeit, Wetter, Feiertag und Uhrzeit",
+  "version": "0.3.0",
+  "description": "Pixel-Krabben über dem Eingabefeld: eine läuft Claudes Schritte ab, für jeden Sub-Agenten kommt ein eigener Charakter dazu, passend zu Jahreszeit, Wetter, Feiertag und Uhrzeit",
   "author": {
     "name": "RON-000000"
   },
@@ -49,6 +49,16 @@
       "type": "string",
       "title": "Sprüche",
       "description": "Ein kurzer Spruch des Charakters am Ende der Zeile",
+      "default": "an",
+      "options": [
+        "an",
+        "aus"
+      ]
+    },
+    "fortschritt": {
+      "type": "string",
+      "title": "Fortschritt",
+      "description": "an: eine Krabbe läuft die Schritte ab, an denen Claude arbeitet. Die Balken der Mod plan-progress zeichnet dann auch das Krabbenteam und blendet deren eigene Zeile aus. aus: nur Sub-Agenten.",
       "default": "an",
       "options": [
         "an",

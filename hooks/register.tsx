@@ -1,19 +1,26 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { CrewMember, CrewMoment } from '../types'
+import type { CrewMember, CrewMoment, CrewPlan } from '../types'
 import { castFor, CHARACTERS, DEFAULT_CHARACTER, skyFor, toneFor } from './characters'
 import { clockText, MAX_ROWS, nextCrew, poseOfTool } from './crew'
 import { figure, POSES, TONES } from './figure'
 import type { Outfit, Pose, ToneId } from './figure'
 import { FEASTS, HOURS, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from './moment'
 import type { Moment, Weather } from './moment'
+import { BAR_TOOL, isPlanTool, percentOf, planned, stillShown, turnEnded } from './plans'
+import { poseOfPlan, track, TRACK_H, TRACK_W } from './track'
 
 const PANE = 'krabbenteam'
 const QUIET_DAY: CrewMoment = { season: 'winter', hour: 'tag', isWeekend: false, isNight: false }
 const crew = atom({ plugin: 'krabbenteam', key: 'crew' } as const, [], { shape: 'crew-2' })
 const moment = atom({ plugin: 'krabbenteam', key: 'moment' } as const, QUIET_DAY, { shape: 'moment-1' })
 const dice = atom({ plugin: 'krabbenteam', key: 'dice' } as const, 0)
+
+const plans = atom({ plugin: 'krabbenteam', key: 'plans' } as const, [], { shape: 'plans-1' })
+const isListed = atom({ plugin: 'krabbenteam', key: 'isListed' } as const, false)
+// True once a bar of plan-progress is drawn here, so that mod's own row can go.
+const ownsBars = atom({ plugin: 'krabbenteam', key: 'ownsBars' } as const, false)
 
 const WEATHER_MS = 30 * 60_000
 const doing = new Map<string, Pose>()
@@ -59,8 +66,11 @@ async function refresh($: EngineInterface): Promise<void> {
   const [agents, now, before, m, roll] = await Promise.all([$.agent.list(), $.clock.now(), read($, crew), read($, moment), read($, dice)])
   const next = nextCrew(before, agents, doing, now, m, roll)
   if (JSON.stringify(next) !== JSON.stringify(before)) await update($, crew, () => next)
+  const way = await read($, plans)
+  const left = stillShown(way, now)
+  if (left.length !== way.length) await update($, plans, all => stillShown(all, now))
   // The timer rests once nobody has been on show for a few beats.
-  quiet = next.length ? 0 : quiet + 1
+  quiet = next.length || left.some(p => p.endedAt) ? 0 : quiet + 1
   if (quiet > 5) {
     ticker?.cancel()
     ticker = undefined
@@ -78,6 +88,7 @@ export const register: Register = (on, options) => {
   const isDressed = options.kostueme !== 'aus'
   const talks = isDressed && options.sprueche !== 'aus'
   const moves = options.bewegung !== 'aus'
+  const hasWay = options.fortschritt !== 'aus'
   place = String(options.wetterort ?? 'aus').trim()
 
   const who = (m: Pick<CrewMember, 'character'>) => CHARACTERS.find(x => x.id === m.character) ?? DEFAULT_CHARACTER
@@ -107,7 +118,15 @@ export const register: Register = (on, options) => {
   })
   on('tool.call', async ($, e, next) => {
     const id = e.agentId
-    if (!id) return next(e)
+    if (!id) {
+      if (hasWay && isPlanTool(e.tool)) {
+        const now = await $.clock.now()
+        await update($, plans, all => planned(all, e.tool, e as unknown as Record<string, unknown>, now))
+        if (e.tool === BAR_TOOL) await update($, ownsBars, () => true)
+        watch($)
+      }
+      return next(e)
+    }
     const pose = poseOfTool(e.tool, 'command' in e && typeof e.command === 'string' ? e.command : '')
     doing.set(id, pose)
     watch($)
@@ -117,6 +136,19 @@ export const register: Register = (on, options) => {
       // Between calls the agent thinks, unless another call has begun.
       $.clock.after(1500, () => void (doing.get(id) === pose && doing.delete(id)))
     }
+  })
+  on('turn.complete', async ($, e, next) => {
+    if (hasWay && !e.agentId) {
+      const now = await $.clock.now()
+      await update($, plans, all => turnEnded(all, e.reason === 'answer', now))
+      watch($)
+    }
+    return next(e)
+  })
+  // plan-progress draws the same bars as text and pills; its row makes way for the crab.
+  on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => {
+    if (!hasWay || !(await read($, ownsBars))) return next(e)
+    return next({ ...e, props: { ...e.props, rows: e.props.rows.filter(row => row.plugin !== 'plan-progress') } })
   })
   on('command.run', { command: 'krabben' }, async $ => {
     await look($).catch(() => undefined)
@@ -158,25 +190,66 @@ export const register: Register = (on, options) => {
     )
   })
 
+  // The crab of a plan is cast by its name, so it stays the same one all the way.
+  const walker = (p: CrewPlan, now: Moment) => {
+    const seed = `weg:${p.id}:${p.steps[0]?.title ?? ''}`
+    return { character: castFor(seed, now, new Set()).id, tone: toneFor(seed, new Set()) }
+  }
+  const stepOf = (p: CrewPlan) => {
+    if (p.state === 'done') return 'Alles geschafft.'
+    if (p.note) return p.note
+    return p.steps.find(s => s.status === 'active' || s.status === 'failed')?.title ?? ''
+  }
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const all = await read($, crew)
-    if (!all.length || e.props.hasSurvey) return next(e)
-    const now = await read($, moment)
+    const [all, ways, now, listed] = await Promise.all([read($, crew), read($, plans), read($, moment), read($, isListed)])
+    const shownWays = hasWay ? ways : []
+    if ((!all.length && !shownWays.length) || e.props.hasSurvey) return next(e)
     const shown = all.slice(0, MAX_ROWS)
     const rest = all.length - shown.length
     if (e.surface === 'terminal') {
       const { Box, Text } = $.ui.resolve(e)
       return (
         <Box flexDirection="column">
+          {shownWays.map(p => {
+            const done = Math.round((percentOf(p) / 100) * 20)
+            const tint = TONES[dress(walker(p, now), now).tone].base
+            return <Text wrap="truncate">{p.title} <Text color={tint}>{'━'.repeat(done)}▟█▙</Text><Text dimColor>{'─'.repeat(20 - done)}⚑ {percentOf(p)} % {stepOf(p)}</Text></Text>
+          })}
           {shown.map(m => <Text wrap="truncate"><Text color={TONES[dress(m, now).tone].base}>▟█▙</Text> {isDressed ? `${who(m).name}: ` : ''}{m.task} <Text dimColor>{line(m)} {quip(m)}</Text></Text>)}
           {rest > 0 && <Text dimColor>und {rest} weitere</Text>}
           {await next(e)}
         </Box>
       )
     }
-    const { Box, Text, Svg } = $.ui.resolve(e)
+    const { Box, Text, Svg, Button } = $.ui.resolve(e)
+    const width = Math.max(220, Math.min(TRACK_W, e.props.bodyColumns * 8 - 90))
     return (
       <Box flexDirection="column">
+        {shownWays.map(p => {
+          const one = walker(p, now)
+          const outfit = dress(one, now)
+          return (
+            <Box key={p.id} flexDirection="column">
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                <Text bold wrap="truncate">{p.title}</Text>
+                <Text dimColor wrap="truncate">{stepOf(p)}</Text>
+              </Box>
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                <Svg source={track(p, outfit, TONES[outfit.tone].base, poseOfPlan(p, e.props.isWorking), moves)} alt={`${p.title}: ${percentOf(p)} Prozent`} width={width} height={Math.round((width * TRACK_H) / TRACK_W)} isInteractive />
+                <Text dimColor>{percentOf(p)} %</Text>
+                <Button key={`liste:${p.id}`} plain dimColor onPress={() => update($, isListed, v => !v)}>{listed ? 'Weniger' : 'Schritte'}</Button>
+                <Button key={`weg:${p.id}`} plain dimColor label="×" onPress={() => update($, plans, xs => xs.filter(x => x.id !== p.id))} />
+              </Box>
+              {listed && p.steps.map((s, i) => (
+                <Box key={`${p.id}:${i}`} flexDirection="row" alignItems="center" gap={1}>
+                  <Svg source={figure(s.status === 'done' ? 'ziel' : s.status === 'failed' ? 'fehler' : s.status === 'active' ? poseOfPlan(p, e.props.isWorking) : 'schlafen', { ...outfit, sky: 'keiner', tone: s.status === 'open' ? 'kiesel' : outfit.tone }, moves && s.status === 'active')} alt={s.status === 'done' ? 'erledigt' : s.status === 'active' ? 'läuft' : 'offen'} width={30} height={24} isInteractive />
+                  <Text dimColor={s.status !== 'active'}>{s.title}</Text>
+                </Box>
+              ))}
+            </Box>
+          )
+        })}
         {shown.map(m => (
           <Box key={m.id} flexDirection="row" alignItems="center" gap={1}>
             <Svg source={figure(m.pose as Pose, dress(m, now), moves)} alt={POSES[m.pose as Pose] ?? ''} width={50} height={40} isInteractive />
