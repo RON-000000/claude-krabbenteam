@@ -21,10 +21,14 @@ export type CrewPlan = {
   state: 'running' | 'asks' | 'error' | 'done'
   note: string
   endedAt: number
+  /** The person has moved on, and no call has touched the plan since. */
+  isOld?: boolean
+  /** Left open and off the screen; kept, since a short call may take it up again. */
+  isAway?: boolean
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    krabbenteam: { crew: Shaped<CrewMember[]>; moment: Shaped<CrewMoment>; dice: number; plans: Shaped<CrewPlan[]>; isListed: boolean; ownsBars: boolean; favorite: string }
+    krabbenteam: { crew: Shaped<CrewMember[]>; moment: Shaped<CrewMoment>; dice: number; plans: Shaped<CrewPlan[]>; isListed: boolean; isCrewListed: boolean; ownsBars: boolean; favorite: string }
   }
 }

@@ -68,6 +68,30 @@ export function modelName(id: string | undefined): string {
 
 export const clockText = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
+/** A workflow's agent: `$.agent.list()` leaves these out, so they are kept here from their spawn on. */
+export type Hand = { info: AgentInfo; seenAt: number; calls: number; endedAt: number }
+/** So long may an agent be silent between two calls. Some end unannounced: stalled, stopped, or run elsewhere. */
+export const SILENT_MS = 5 * 60_000
+
+export function handOf(id: string, e: { description: string; subagentType: string; workflow?: { agentIndex: number } }, model: string, now: number): Hand {
+  const description = short(e.description, 80) || `Agent ${e.workflow?.agentIndex ?? ''}`.trim()
+  return { info: { id, description, type: e.subagentType, status: 'running', kind: 'local_agent', startTime: now, model } as AgentInfo, seenAt: now, calls: 0, endedAt: 0 }
+}
+
+/** The listed agents and a workflow's own. Ended ones are dropped here once their moment is over. */
+export function withHands(listed: readonly AgentInfo[], hands: Map<string, Hand>, now: number): AgentInfo[] {
+  const known = new Set(listed.map(a => a.id))
+  const out = [...listed]
+  for (const [id, h] of hands) {
+    if (h.endedAt && now - h.endedAt > 2 * LINGER_MS) hands.delete(id)
+    else if (!known.has(id) && (h.endedAt || h.calls || now - h.seenAt < SILENT_MS)) out.push(h.info)
+  }
+  return out
+}
+
+/** Failed and running agents first, finished ones last: there are only a few rows. */
+const rank = (m: CrewMember) => (!m.endedAt ? 1 : m.pose === 'fehler' ? 0 : 2)
+
 /** The next crew: every live agent, and those that ended while on show, for a moment. Who and which color are kept from the first beat on. */
 export function nextCrew(before: CrewMember[], agents: readonly AgentInfo[], doing: ReadonlyMap<string, Doing>, now: number, m: Moment, dice = 0): CrewMember[] {
   const known = new Map(before.map(x => [x.id, x]))
@@ -94,5 +118,5 @@ export function nextCrew(before: CrewMember[], agents: readonly AgentInfo[], doi
       seconds: endedAt && was?.endedAt ? was.seconds : Math.max(0, Math.round((now - a.startTime) / 1000)),
     })
   }
-  return out
+  return out.sort((a, b) => rank(a) - rank(b))
 }

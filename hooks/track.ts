@@ -10,7 +10,7 @@ export function poseOfPlan(p: CrewPlan, isWorking: boolean): Pose {
   if (p.state === 'done') return 'ziel'
   if (p.state === 'error') return 'fehler'
   if (p.state === 'asks') return 'reden'
-  return isWorking ? 'laufen' : 'warten'
+  return isWorking && !p.isOld ? 'laufen' : 'warten'
 }
 
 const place = (svg: string, x: number, h: number) => svg.replace('<svg xmlns="http://www.w3.org/2000/svg" ', `<svg x="${x}" y="${GROUND - h}" width="${h * 1.25}" height="${h}" `)

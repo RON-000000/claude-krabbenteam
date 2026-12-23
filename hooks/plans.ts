@@ -67,13 +67,15 @@ export function planned(before: CrewPlan[], tool: string, input: Raw, now: numbe
   const prev = before.find(p => p.id === id)
   const next = tool === BAR_TOOL ? fromBar(input, prev) : fromSteps(input, prev, tool === APP_STEPS ? 'items' : 'todos')
   if (!next) return before
-  const kept = { ...next, endedAt: next.state === 'done' ? prev?.endedAt || now : 0 }
+  const kept = { ...next, endedAt: next.state === 'done' ? (prev?.state === 'done' && prev.endedAt) || now : 0 }
   return prev ? before.map(p => (p.id === id ? kept : p)) : [...before, kept].slice(-4)
 }
 
 /** The app checks the last step off when a turn ends well; so do we. */
 export function turnEnded(before: CrewPlan[], isAnswer: boolean, now: number): CrewPlan[] {
   return before.map(p => {
+    // Nothing touched it in this turn, so nothing of it was done either.
+    if (p.isOld) return p.endedAt ? p : { ...p, endedAt: now }
     if (p.source !== 'app' || !isAnswer || p.state === 'done') return p
     const steps = p.steps.map(s => (s.status === 'active' ? { ...s, status: 'done' as const } : s))
     const next = settle({ ...p, steps })
@@ -81,8 +83,13 @@ export function turnEnded(before: CrewPlan[], isAnswer: boolean, now: number): C
   })
 }
 
+/** A typed prompt means something new: a plan still open is old until a call takes it up again. */
+export const aged = (before: CrewPlan[]): CrewPlan[] => before.map(p => (p.source === 'app' && !p.endedAt ? { ...p, isOld: true } : p))
+
 export const PLAN_LINGER_MS = 30_000
-export const stillShown = (plans: CrewPlan[], now: number) => plans.filter(p => !p.endedAt || now - p.endedAt < PLAN_LINGER_MS)
+/** Finished plans go after a moment; one left open is only put away, for a short call names no steps. */
+export const stillShown = (plans: CrewPlan[], now: number): CrewPlan[] =>
+  plans.flatMap(p => (!p.endedAt || p.isAway || now - p.endedAt < PLAN_LINGER_MS ? [p] : p.isOld ? [{ ...p, isAway: true }] : []))
 
 export function percentOf(p: CrewPlan): number {
   if (!p.steps.length) return 0

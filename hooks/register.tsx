@@ -3,14 +3,14 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { CrewMember, CrewMoment, CrewPlan } from '../types'
 import { castFor, CHARACTERS, DEFAULT_CHARACTER, skyFor, toneFor } from './characters'
-import { clockText, detailOf, MAX_ROWS, nextCrew, poseOfTool } from './crew'
-import type { Doing } from './crew'
+import { clockText, detailOf, handOf, MAX_ROWS, nextCrew, poseOfTool, withHands } from './crew'
+import type { Doing, Hand } from './crew'
 import { codeOf, crabOf } from './code'
 import { figure, POSES, shellOf, TONES } from './figure'
 import type { Outfit, Pose, ToneId } from './figure'
 import { FEASTS, HOURS, minutesOffset, momentOf, SEASONS, weatherOf, WEATHERS } from './moment'
 import type { Moment, Weather } from './moment'
-import { BAR_TOOL, isPlanTool, percentOf, planned, stillShown, turnEnded } from './plans'
+import { aged, BAR_TOOL, isPlanTool, percentOf, planned, stillShown, turnEnded } from './plans'
 import { favoriteOf, readFavorite, writeFavorite } from './shared'
 import { poseOfPlan, track, TRACK_H, TRACK_W } from './track'
 
@@ -22,6 +22,7 @@ const dice = atom({ plugin: 'krabbenteam', key: 'dice' } as const, 0)
 
 const plans = atom({ plugin: 'krabbenteam', key: 'plans' } as const, [], { shape: 'plans-1' })
 const isListed = atom({ plugin: 'krabbenteam', key: 'isListed' } as const, false)
+const isCrewListed = atom({ plugin: 'krabbenteam', key: 'isCrewListed' } as const, false)
 // True once a bar of plan-progress is drawn here, so that mod's own row can go.
 const ownsBars = atom({ plugin: 'krabbenteam', key: 'ownsBars' } as const, false)
 // The code of the favorite crab that all crab mods share.
@@ -29,6 +30,7 @@ const shared = atom({ plugin: 'krabbenteam', key: 'favorite' } as const, '')
 
 const WEATHER_MS = 30 * 60_000
 const doing = new Map<string, Doing>()
+const hands = new Map<string, Hand>()
 let ticker: { cancel: () => void } | undefined
 let quiet = 0
 let offset: number | undefined
@@ -67,15 +69,22 @@ async function look($: EngineInterface): Promise<Moment> {
   return next
 }
 
+/** Every write of the plans keeps them with the conversation, so a resumed session still knows its way. */
+async function writePlans($: EngineInterface, change: (all: CrewPlan[]) => CrewPlan[]): Promise<void> {
+  const now = await read($, plans)
+  // The transcript gets nothing where nothing changed.
+  if (JSON.stringify(change(now)) !== JSON.stringify(now)) await update($, plans, change, { lasts: 'transcript' })
+}
+
 async function refresh($: EngineInterface): Promise<void> {
   const [agents, now, before, m, roll] = await Promise.all([$.agent.list(), $.clock.now(), read($, crew), read($, moment), read($, dice)])
-  const next = nextCrew(before, agents, doing, now, m, roll)
+  const next = nextCrew(before, withHands(agents, hands, now), doing, now, m, roll)
   if (JSON.stringify(next) !== JSON.stringify(before)) await update($, crew, () => next)
   const way = await read($, plans)
   const left = stillShown(way, now)
-  if (left.length !== way.length) await update($, plans, all => stillShown(all, now))
+  if (JSON.stringify(left) !== JSON.stringify(way)) await writePlans($, all => stillShown(all, now))
   // The timer rests once nobody has been on show for a few beats.
-  quiet = next.length || left.some(p => p.endedAt) ? 0 : quiet + 1
+  quiet = next.length || left.some(p => p.endedAt && !p.isAway) ? 0 : quiet + 1
   if (quiet > 5) {
     ticker?.cancel()
     ticker = undefined
@@ -86,6 +95,14 @@ async function refresh($: EngineInterface): Promise<void> {
 async function recall($: EngineInterface): Promise<void> {
   const code = await readFavorite($)
   if (code !== (await read($, shared))) await update($, shared, () => code)
+}
+
+/** A sign of life from a workflow's agent, as a call of its begins (1) or ends (-1). */
+async function stir($: EngineInterface, id: string, by: 1 | -1): Promise<void> {
+  if (!hands.has(id)) return
+  const now = await $.clock.now()
+  const hand = hands.get(id)
+  if (hand) hands.set(id, { ...hand, seenAt: now, calls: Math.max(0, hand.calls + by) })
 }
 
 function watch($: EngineInterface): void {
@@ -122,6 +139,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'krabben', description: 'Das heutige Krabbenteam ansehen und neu würfeln' })
+    hands.clear()
     await update($, crew, () => [])
     void look($).catch(() => undefined)
     void recall($).catch(() => undefined)
@@ -129,20 +147,40 @@ export const register: Register = (on, options) => {
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) void recall($).catch(() => undefined)
+    const hand = hands.get(e.agentId ?? '')
+    if (hand) {
+      // A run that ended may go on under the same id.
+      hands.set(hand.info.id, { ...hand, info: { ...hand.info, status: 'running' }, seenAt: await $.clock.now(), endedAt: 0 })
+      watch($)
+    }
+    if (e.agentId) return next(e)
+    void recall($).catch(() => undefined)
+    // Without typed text the turn only goes on, say after a background agent.
+    if (hasWay && e.text.trim()) await writePlans($, aged)
+    return next(e)
+  })
+  // The engine starts a /clear without the plans, and a resume with those of that conversation. Emptying them here
+  // would be stored in the conversation being left. A resume raises no session.start, so the timer starts here.
+  on('session.end', ($, e, next) => {
+    if (e.reason === 'resume') watch($)
     return next(e)
   })
   on('agent.spawn', async ($, e, next) => {
     void look($).catch(() => undefined)
     watch($)
-    return next(e)
+    const started = await next(e)
+    if (e.workflow && started.agentId) {
+      hands.set(started.agentId, handOf(started.agentId, e, started.model, await $.clock.now()))
+      watch($)
+    }
+    return started
   })
   on('tool.call', async ($, e, next) => {
     const id = e.agentId
     if (!id) {
       if (hasWay && isPlanTool(e.tool)) {
         const now = await $.clock.now()
-        await update($, plans, all => planned(all, e.tool, e as unknown as Record<string, unknown>, now))
+        await writePlans($, all => planned(all, e.tool, e as unknown as Record<string, unknown>, now))
         if (e.tool === BAR_TOOL) await update($, ownsBars, () => true)
         watch($)
       }
@@ -150,25 +188,33 @@ export const register: Register = (on, options) => {
     }
     const at: Doing = { pose: poseOfTool(e.tool, 'command' in e && typeof e.command === 'string' ? e.command : ''), detail: detailOf(e as unknown as Record<string, unknown>) }
     doing.set(id, at)
+    await stir($, id, 1)
     watch($)
     try {
       return await next(e)
     } finally {
+      await stir($, id, -1)
       // Between calls the agent thinks, unless another call has begun.
       $.clock.after(1500, () => void (doing.get(id) === at && doing.delete(id)))
     }
   })
   on('turn.complete', async ($, e, next) => {
+    const hand = hands.get(e.agentId ?? '')
+    if (hand) {
+      const status = e.reason === 'answer' ? 'completed' : e.reason === 'aborted' ? 'killed' : 'failed'
+      hands.set(hand.info.id, { ...hand, info: { ...hand.info, status }, calls: 0, endedAt: await $.clock.now() })
+      watch($)
+    }
     if (hasWay && !e.agentId) {
       const now = await $.clock.now()
-      await update($, plans, all => turnEnded(all, e.reason === 'answer', now))
+      await writePlans($, all => turnEnded(all, e.reason === 'answer', now))
       watch($)
     }
     return next(e)
   })
   // plan-progress draws the same bars as text and pills; its row makes way for the crab.
   on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => {
-    if (!hasWay || !(await read($, ownsBars))) return next(e)
+    if (!hasWay || !((await read($, ownsBars)) || (await read($, plans)).some(p => p.source === 'bar'))) return next(e)
     return next({ ...e, props: { ...e.props, rows: e.props.rows.filter(row => row.plugin !== 'plan-progress') } })
   })
   on('command.run', { command: 'krabben' }, async ($, e) => {
@@ -231,12 +277,14 @@ export const register: Register = (on, options) => {
   }
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const [all, ways, now, listed, code] = await Promise.all([read($, crew), read($, plans), read($, moment), read($, isListed), read($, shared)])
+    const [all, ways, now, listed, crewListed, code] = await Promise.all([read($, crew), read($, plans), read($, moment), read($, isListed), read($, isCrewListed), read($, shared)])
     const favorite = favoriteOf(options.lieblingskrabbe, code)?.outfit
-    const shownWays = hasWay ? ways : []
+    const shownWays = hasWay ? ways.filter(p => !p.isAway) : []
     if ((!all.length && !shownWays.length) || e.props.hasSurvey) return next(e)
     const shown = all.slice(0, MAX_ROWS)
-    const rest = all.length - shown.length
+    const rest = all.slice(MAX_ROWS)
+    const busy = rest.filter(m => !m.endedAt).length
+    const restText = `und ${rest.length} weitere${busy ? `, ${busy} am Werk` : ''}`
     if (e.surface === 'terminal') {
       const { Box, Text } = $.ui.resolve(e)
       return (
@@ -247,7 +295,7 @@ export const register: Register = (on, options) => {
             return <Text wrap="truncate">{p.title} <Text color={tint}>{'━'.repeat(done)}▟█▙</Text><Text dimColor>{'─'.repeat(20 - done)}⚑ {percentOf(p)} % {stepOf(p)}</Text></Text>
           })}
           {shown.map(m => <Text wrap="truncate"><Text color={shellOf(dress(m, now).tone).base}>▟█▙</Text> {isDressed ? `${who(m).name}: ` : ''}{m.task} <Text dimColor>{line(m)}</Text></Text>)}
-          {rest > 0 && <Text dimColor>und {rest} weitere</Text>}
+          {rest.length > 0 && <Text dimColor>{restText}</Text>}
           {await next(e)}
         </Box>
       )
@@ -269,7 +317,7 @@ export const register: Register = (on, options) => {
                 <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
                   <Text dimColor wrap="truncate-end">{`${p.steps.filter(x => x.status === 'done').length}/${p.steps.length}`}</Text>
                   <Button key={`liste:${p.id}`} plain dimColor onPress={() => update($, isListed, v => !v)}>{listed ? 'Weniger' : 'Schritte'}</Button>
-                  <Button key={`weg:${p.id}`} plain dimColor label="×" onPress={() => update($, plans, xs => xs.filter(x => x.id !== p.id))} />
+                  <Button key={`weg:${p.id}`} plain dimColor label="×" onPress={() => writePlans($, xs => xs.filter(x => x.id !== p.id))} />
                 </Box>
               </Box>
               <Svg source={track(p, outfit, shellOf(outfit.tone).base, poseOfPlan(p, e.props.isWorking), moves)} alt={`${p.title}: ${percentOf(p)} Prozent`} width={width} height={Math.round((width * TRACK_H) / TRACK_W)} isInteractive />
@@ -295,7 +343,20 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         ))}
-        {rest > 0 && <Text dimColor>und {rest} weitere</Text>}
+        {rest.length > 0 && (
+          <Box flexDirection="row" flexWrap="wrap">
+            <Button key="rest" plain dimColor onPress={() => update($, isCrewListed, v => !v)}>{crewListed ? 'Weniger' : restText}</Button>
+          </Box>
+        )}
+        {rest.length > 0 && crewListed && (
+          <Box flexDirection="row" flexWrap="wrap">
+            {rest.map(m => (
+              <Box key={`rest:${m.id}`} width={isWide ? '50%' : '100%'} overflow="hidden">
+                <Text wrap="truncate-end">{m.task}<Text dimColor>{`  ${line(m)}`}</Text></Text>
+              </Box>
+            ))}
+          </Box>
+        )}
         {await next(e)}
       </Box>
     )
